@@ -20,6 +20,8 @@
 | 屏幕上叠两只 | 网页端每 4 秒查一次桌面端状态，**桌面端在跑时自动收起网页桌宠**（`desktop-hidden`），关掉后自动恢复 |
 | 动画状态不一致 | 网页端把聚合状态 POST 到 `/pet-whale/api/presence`；桌面端轮询（1.2 秒）跟随 think/working/wait/celebrate/error；8 秒没有更新就回 idle（DSH 关了不会一直卡在 thinking） |
 | 重复启动 | Electron `requestSingleInstanceLock()`：第二次启动直接退出，并把已有窗口唤到前面 |
+| 宿主重启后丢状态 | Electron 启动时写 `~/.dsh/dsh-pet/desktop.pid`，宿主用 pid 文件识别"手动启动/上次遗留"的实例（`process.kill(pid,0)` 探活），不会误判为没开 |
+| 状态推送时机 | 首次轮询可能早于渲染层注册监听：渲染层 `ready` 后主进程会补发当前状态，避免"要等下一次状态变化才有动画" |
 | 设置不一致（大小/宠物/配色） | **暂未同步**：两端各自持久化，网页改设置不会影响桌面端。后续可加宿主设置 API |
 | 互动反馈（摸头/投喂/pet_react） | 桌面端目前只跟随会话状态，表情插播还没桥接 |
 | 资源占用 | 桌面端是独立进程、独立解码缓存；建议平时只开一边（网页端会自动收起，但浏览器标签仍占内存） |
@@ -45,6 +47,11 @@ scripts/start-desktop.mjs    确保 Electron → 启动 runtime/desktop
 /renderer/* → lib/*（desktop-renderer.js）
 /app/*      → runtime/desktop/*
 ```
+
+## 怎么拖
+
+在**人物本体**上按住拖动即可移动窗口；透明区域仍然点击穿透（不会挡住后面的窗口）。
+拖动超过几像素后不会再触发点击动作。
 
 ## 动画规则（与网页端一致）
 

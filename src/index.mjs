@@ -36,6 +36,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = resolve(here, '..')
 const DESKTOP_STATE_DIR = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'dsh-pet')
 const DESKTOP_STATE_FILE = join(DESKTOP_STATE_DIR, 'desktop.json')
+const DESKTOP_PID_FILE = join(DESKTOP_STATE_DIR, 'desktop.pid')
 const ELECTRON_STAMP = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'pet-whale', 'electron', 'version.txt')
 let desktopChild = null
 let desktopSince = 0
@@ -56,16 +57,51 @@ const writeDesktopState = (value) => {
     // 状态文件写不了不影响运行
   }
 }
+const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+const externalDesktopPid = () => {
+  try {
+    return Number.parseInt(readFileSync(DESKTOP_PID_FILE, 'utf8').trim(), 10)
+  } catch {
+    return 0
+  }
+}
 const desktopRunning = () => desktopChild !== null && desktopChild.exitCode === null
-const desktopStatus = () => ({
-  running: desktopRunning(),
-  pid: desktopChild?.pid ?? null,
-  since: desktopSince,
-  preparing: desktopRunning() && !existsSync(ELECTRON_STAMP),
-  error: desktopError,
-})
+const desktopStatus = () => {
+  const external = desktopRunning() ? 0 : externalDesktopPid()
+  const externalRunning = pidAlive(external)
+  if (external > 0 && !externalRunning) {
+    try { rmSync(DESKTOP_PID_FILE, { force: true }) } catch { /* 忽略 */ }
+  }
+  return {
+    running: desktopRunning() || externalRunning,
+    pid: desktopRunning() ? desktopChild?.pid ?? null : (externalRunning ? external : null),
+    since: desktopSince,
+    preparing: desktopRunning() && !existsSync(ELECTRON_STAMP),
+    error: desktopError,
+  }
+}
 
 const stopDesktop = () => {
+  const external = desktopRunning() ? 0 : externalDesktopPid()
+  if (!desktopRunning() && pidAlive(external)) {
+    try {
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(external), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+      else process.kill(external, 'SIGTERM')
+    } catch (error) {
+      desktopError = error instanceof Error ? error.message : String(error)
+    }
+    try { rmSync(DESKTOP_PID_FILE, { force: true }) } catch { /* 忽略 */ }
+    writeDesktopState({ desired: false })
+    return desktopStatus()
+  }
   if (!desktopRunning()) {
     desktopChild = null
     desktopSince = 0
@@ -87,6 +123,9 @@ const stopDesktop = () => {
 
 const startDesktop = (log) => {
   if (desktopRunning()) return desktopStatus()
+  // 手动启动/上次宿主重启留下的实例：pid 还活着就当已在运行，避免起第二只
+  const external = externalDesktopPid()
+  if (pidAlive(external)) return desktopStatus()
   desktopError = null
   try {
     const child = spawn(process.execPath, [join(PKG_ROOT, 'scripts', 'start-desktop.mjs')], {

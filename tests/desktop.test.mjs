@@ -66,3 +66,40 @@ test('发布清单包含桌面端启动脚本（git 安装会按 files 过滤）
     assert.ok(pkg.files.includes(file), `files 缺少 ${file}，git 安装后桌面端会起不来`)
   }
 })
+
+test('拖动与状态桥接代码存在', () => {
+  const main = readFileSync(join(repo, 'runtime/desktop/main.mjs'), 'utf8')
+  assert.match(main, /pet:drag/, '主进程要处理拖动 IPC')
+  assert.match(main, /writePid/, '主进程要写 pid 文件（供宿主互认）')
+  const renderer = readFileSync(join(repo, 'lib/desktop-renderer.js'), 'utf8')
+  assert.match(renderer, /pointerdown/, '渲染层要能按住人物拖动')
+  assert.match(renderer, /state ->/, '渲染层要处理主进程推来的会话状态')
+  const host = readFileSync(join(repo, 'src/index.mjs'), 'utf8')
+  assert.match(host, /desktop\.pid/, '宿主要用 pid 文件识别外部启动的桌面端')
+})
+
+import { randomWanderRect } from '../runtime/desktop/window-fit.mjs'
+
+test('散步目标落在工作区内、且与当前位置有距离', () => {
+  const work = { x: 0, y: 0, width: 1920, height: 1040 }
+  const current = { x: 1500, y: 760, width: 416, height: 276 }
+  let seed = 0.1
+  const rng = () => (seed = (seed * 9301 + 49297) % 233280 / 233280)
+  for (let i = 0; i < 20; i++) {
+    const next = randomWanderRect(current, work, rng)
+    assert.ok(next.x >= work.x && next.x + next.width <= work.x + work.width)
+    assert.ok(next.y >= work.y && next.y + next.height <= work.y + work.height)
+    assert.equal(next.width, current.width)
+  }
+  const moved = randomWanderRect(current, work, rng)
+  assert.ok(Math.hypot(moved.x - current.x, moved.y - current.y) >= 120, '至少挪动 120px')
+})
+
+test('桌面端自带行为菜单（散步/大小/跟随状态）', () => {
+  const main = readFileSync(join(repo, 'runtime/desktop/main.mjs'), 'utf8')
+  for (const label of ['自己走走（散步）', '大小', '跟随 DSH 会话状态']) {
+    assert.ok(main.includes(label), `缺少菜单项：${label}`)
+  }
+  assert.match(main, /randomWanderRect/, '散步要用游走目标')
+  assert.match(main, /desktop-settings\.json/, '行为设置要持久化')
+})

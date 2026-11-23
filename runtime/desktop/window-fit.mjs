@@ -32,3 +32,28 @@ export function clampToWorkArea(rect, workArea) {
     height,
   }
 }
+
+/**
+ * 随机游走目标：保持窗口尺寸不变，在工作区内换一个位置，且离当前位置至少 minDistance。
+ * @param {{ x: number, y: number, width: number, height: number }} current
+ * @param {{ x: number, y: number, width: number, height: number }} workArea
+ * @param {() => number} rng
+ * @param {number} minDistance
+ */
+export function randomWanderRect(current, workArea, rng = Math.random, minDistance = 120) {
+  const maxX = workArea.x + workArea.width - current.width
+  const maxY = workArea.y + workArea.height - current.height
+  let best = null
+  let bestDistance = -1
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const x = Math.round(workArea.x + rng() * Math.max(1, maxX - workArea.x))
+    const y = Math.round(workArea.y + rng() * Math.max(1, maxY - workArea.y))
+    const distance = Math.hypot(x - current.x, y - current.y)
+    if (distance >= minDistance) return { x, y, width: current.width, height: current.height }
+    if (distance > bestDistance) {
+      bestDistance = distance
+      best = { x, y, width: current.width, height: current.height }
+    }
+  }
+  return best ?? { x: current.x, y: current.y, width: current.width, height: current.height }
+}

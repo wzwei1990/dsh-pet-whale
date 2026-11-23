@@ -19,6 +19,8 @@ interface DesktopBridge {
   ready?: (info: { pack: string }) => void
   openMenu?: () => void
   setInteractive?: (inside: boolean) => void
+  dragTo?: (x: number, y: number) => void
+  dragEnd?: () => void
 }
 
 declare global {
@@ -148,6 +150,8 @@ const boot = async (): Promise<void> => {
   }
 
   const playRemote = (state: string): void => {
+    if (state === remoteState && state !== 'idle') return
+    console.log('[pet-whale desktop] state ->', state)
     remoteState = state
     if (state === 'idle') {
       rotate()
@@ -195,7 +199,45 @@ const boot = async (): Promise<void> => {
   markActive()
   rotate()
 
+  // 拖动窗口：在人物像素上按住移动即可（透明区域仍点击穿透）
+  let dragging = false
+  let dragMoved = false
+  let alphaCtx: CanvasRenderingContext2D | null = null
+  const hitPet = (event: PointerEvent): boolean => {
+    const rect = canvas.getBoundingClientRect()
+    const x = Math.round(((event.clientX - rect.left) / rect.width) * canvas.width)
+    const y = Math.round(((event.clientY - rect.top) / rect.height) * canvas.height)
+    if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return false
+    alphaCtx ??= canvas.getContext('2d', { willReadFrequently: true })
+    if (alphaCtx === null) return true
+    return (alphaCtx.getImageData(x, y, 1, 1).data[3] ?? 0) > 8
+  }
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || !hitPet(event)) return
+    dragging = true
+    dragMoved = false
+    canvas.setPointerCapture(event.pointerId)
+    window.petDesktop?.dragTo?.(event.screenX, event.screenY)
+  })
+  canvas.addEventListener('pointermove', (event) => {
+    if (!dragging) return
+    if (Math.abs(event.movementX) + Math.abs(event.movementY) > 0) dragMoved = true
+    window.petDesktop?.dragTo?.(event.screenX, event.screenY)
+  })
+  const endDrag = (event: PointerEvent): void => {
+    if (!dragging) return
+    dragging = false
+    window.petDesktop?.dragEnd?.()
+    if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId)
+  }
+  canvas.addEventListener('pointerup', endDrag)
+  canvas.addEventListener('pointercancel', endDrag)
+
   canvas.addEventListener('click', () => {
+    if (dragMoved) {
+      dragMoved = false
+      return
+    }
     markActive()
     playOnce(pack.click?.animationIds, 'click')
   })

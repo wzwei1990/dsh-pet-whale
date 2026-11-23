@@ -10,5 +10,8 @@ contextBridge.exposeInMainWorld('petDesktop', {
   openMenu: () => ipcRenderer.send('pet:menu'),
   /** 渲染层按像素命中后切换整窗是否接收鼠标 */
   setInteractive: (inside) => ipcRenderer.send('pet:interactive', inside),
+  /** 从宠物本体拖动窗口：传屏幕绝对坐标，主进程算增量 */
+  dragTo: (x, y) => ipcRenderer.send('pet:drag', { x, y }),
+  dragEnd: () => ipcRenderer.send('pet:drag-end'),
   quit: () => ipcRenderer.send('pet:quit'),
 })
