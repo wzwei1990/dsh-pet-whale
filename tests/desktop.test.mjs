@@ -59,3 +59,10 @@ test('Electron 应用清单与关键防护存在', () => {
   assert.match(client, /\/pet-whale\/api\/desktop/, '网页端要有桌面端开关接口')
   assert.match(client, /desktop-hidden/, '网页端要能在桌面端运行时收起自己')
 })
+
+test('发布清单包含桌面端启动脚本（git 安装会按 files 过滤）', () => {
+  const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
+  for (const file of ['scripts/ensure-electron.mjs', 'scripts/start-desktop.mjs', 'runtime/desktop', 'lib/desktop-renderer.js']) {
+    assert.ok(pkg.files.includes(file), `files 缺少 ${file}，git 安装后桌面端会起不来`)
+  }
+})
