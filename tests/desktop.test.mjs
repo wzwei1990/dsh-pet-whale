@@ -73,12 +73,12 @@ test('拖动与状态桥接代码存在', () => {
   assert.match(main, /writePid/, '主进程要写 pid 文件（供宿主互认）')
   const renderer = readFileSync(join(repo, 'lib/desktop-renderer.js'), 'utf8')
   assert.match(renderer, /pointerdown/, '渲染层要能按住人物拖动')
-  assert.match(renderer, /state ->/, '渲染层要处理主进程推来的会话状态')
+  assert.match(renderer, /wander/, '渲染层要处理主进程下发的散步指令')
   const host = readFileSync(join(repo, 'src/index.mjs'), 'utf8')
   assert.match(host, /desktop\.pid/, '宿主要用 pid 文件识别外部启动的桌面端')
 })
 
-import { randomWanderRect } from '../runtime/desktop/window-fit.mjs'
+import { overlayRect, randomWanderRect } from '../runtime/desktop/window-fit.mjs'
 
 test('散步目标落在工作区内、且与当前位置有距离', () => {
   const work = { x: 0, y: 0, width: 1920, height: 1040 }
@@ -100,6 +100,21 @@ test('桌面端自带行为菜单（散步/大小/跟随状态）', () => {
   for (const label of ['自己走走（散步）', '大小', '跟随 DSH 会话状态']) {
     assert.ok(main.includes(label), `缺少菜单项：${label}`)
   }
-  assert.match(main, /randomWanderRect/, '散步要用游走目标')
+  assert.match(main, /overlayRect/, '窗口应为全屏透明覆盖层')
+  assert.match(main, /sendCommand\('wander'/, '散步应由主进程下发指令给渲染层')
   assert.match(main, /desktop-settings\.json/, '行为设置要持久化')
+})
+
+
+test('覆盖层固定为工作区大小', () => {
+  const work = { x: 0, y: 0, width: 1920, height: 1040 }
+  assert.deepEqual(overlayRect(work), work)
+})
+
+
+test('桌面端散步会播走路动画并按方向镜像', () => {
+  const renderer = readFileSync(join(repo, 'lib/desktop-renderer.js'), 'utf8')
+  assert.match(renderer, /leftAnimationId/, '散步要播 movement.leftAnimationId')
+  assert.match(renderer, /scaleX\(-1\)/, '朝右时要镜像')
+  assert.match(renderer, /dragAnimationId/, '拖动时要播 drag 动作')
 })

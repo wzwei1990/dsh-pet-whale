@@ -18,18 +18,13 @@
       #stage {
         position: absolute;
         inset: 0;
-        display: grid;
-        place-items: center;
-        /* 空白区域可拖拽窗口；画布本身留给点击交互 */
-        -webkit-app-region: drag;
-        cursor: grab;
-      }
-      #stage:active {
-        cursor: grabbing;
+        overflow: hidden;
       }
       #pet {
-        -webkit-app-region: no-drag;
-        image-rendering: auto;
+        position: absolute;
+        left: 0;
+        top: 0;
+        cursor: grab;
         filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.25));
       }
     </style>

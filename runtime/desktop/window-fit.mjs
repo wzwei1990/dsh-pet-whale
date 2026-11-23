@@ -57,3 +57,9 @@ export function randomWanderRect(current, workArea, rng = Math.random, minDistan
   }
   return best ?? { x: current.x, y: current.y, width: current.width, height: current.height }
 }
+
+
+/** 全屏透明覆盖层：窗口固定为工作区，宠物在层内移动（避免移动窗口导致的尺寸漂移） */
+export function overlayRect(workArea) {
+  return { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height }
+}

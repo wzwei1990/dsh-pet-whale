@@ -17,7 +17,7 @@ import { createServer } from 'node:http'
 import { createReadStream, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { clampToWorkArea, computeWindowRect, randomWanderRect } from './window-fit.mjs'
+import { overlayRect, randomWanderRect } from './window-fit.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]+$/, '')
 const root = resolve(process.env.PET_WHALE_ROOT ?? join(here, '..', '..'))
@@ -99,7 +99,9 @@ let presenceTimer = 0
 let lastState = ''
 let lastPresenceAt = 0
 const settingsFile = pidFile === '' ? '' : join(pidFile, '..', 'desktop-settings.json')
-const DEFAULT_SETTINGS = { wander: true, scale: 0.5, follow: true }
+let lastInteractionAt = 0
+const SETTINGS_VERSION = 2
+const DEFAULT_SETTINGS = { v: SETTINGS_VERSION, wander: false, scale: 0.5, follow: true }
 let settings = { ...DEFAULT_SETTINGS }
 let wanderTimer = 0
 let wanderTween = 0
@@ -108,7 +110,14 @@ const loadSettings = () => {
   if (settingsFile === '') return
   try {
     const raw = JSON.parse(readFileSyncSafe(settingsFile))
-    if (typeof raw === 'object' && raw !== null) settings = { ...DEFAULT_SETTINGS, ...raw }
+    if (typeof raw === 'object' && raw !== null) {
+      settings = { ...DEFAULT_SETTINGS, ...raw }
+      // v1 默认开着散步且是"移动窗口"的旧实现：升级后先关掉，用户需要时自己开
+      if (raw.v !== SETTINGS_VERSION) {
+        settings = { ...settings, v: SETTINGS_VERSION, wander: false }
+        saveSettings()
+      }
+    }
   } catch {
     // 用默认值
   }
@@ -153,15 +162,15 @@ const pollPresence = async () => {
   }
 }
 
-const applyScale = (scale) => {
+const sendCommand = (type, payload) => {
   if (win === null || win.isDestroyed()) return
+  win.webContents.send('pet:command', { type, payload })
+}
+
+const applyScale = (scale) => {
   settings.scale = scale
   saveSettings()
-  const display = screen.getDisplayNearestPoint(win.getPosition().length === 2 ? { x: win.getPosition()[0], y: win.getPosition()[1] } : { x: 0, y: 0 })
-  const bounds = win.getBounds()
-  const rect = computeWindowRect({ w: 640, h: 360 }, display.workArea, scale)
-  const next = clampToWorkArea({ ...rect, x: bounds.x, y: bounds.y }, display.workArea)
-  win.setBounds(next)
+  sendCommand('scale', { scale })
 }
 
 const startWander = () => {
@@ -170,26 +179,13 @@ const startWander = () => {
   wanderTimer = setTimeout(() => {
     wanderTimer = 0
     if (win === null || win.isDestroyed() || !settings.wander) return
-    if (dragLast !== null) {
+    if (dragLast !== null || Date.now() - lastInteractionAt < 6000) {
       startWander()
       return
     }
     const display = screen.getDisplayMatching(win.getBounds())
-    const from = win.getBounds()
-    const target = randomWanderRect(from, display.workArea)
-    const started = Date.now()
-    const duration = 900
-    wanderTween = setInterval(() => {
-      if (win === null || win.isDestroyed()) return
-      const t = Math.min(1, (Date.now() - started) / duration)
-      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
-      win.setPosition(Math.round(from.x + (target.x - from.x) * ease), Math.round(from.y + (target.y - from.y) * ease))
-      if (t >= 1) {
-        clearInterval(wanderTween)
-        wanderTween = 0
-        startWander()
-      }
-    }, 16)
+    sendCommand('wander', { ratio: Math.random() })
+    startWander()
   }, 9000 + Math.random() * 6000)
 }
 
@@ -274,7 +270,7 @@ const createTray = () => {
 
 const createWindow = async (port) => {
   const display = screen.getPrimaryDisplay()
-  const rect = clampToWorkArea(computeWindowRect({ w: 640, h: 360 }, display.workArea, settings.scale), display.workArea)
+  const rect = overlayRect(display.workArea)
   win = new BrowserWindow({
     ...rect,
     transparent: true,
@@ -310,6 +306,12 @@ const createWindow = async (port) => {
   presenceTimer = setInterval(() => { if (settings.follow) void pollPresence() }, 1200)
   if (settings.follow) void pollPresence()
   startWander()
+  if (process.env.PET_WHALE_DEBUG_BOUNDS === '1') {
+    setInterval(() => {
+      if (win === null || win.isDestroyed()) return
+      console.log('[debug-bounds]', JSON.stringify(win.getBounds()))
+    }, 2000)
+  }
 }
 
 const smoke = process.argv.includes('--smoke')
@@ -345,23 +347,10 @@ if (!app.requestSingleInstanceLock()) {
   })
 }
 
-ipcMain.on('pet:menu', () => showContextMenu())
+ipcMain.on('pet:menu', () => { lastInteractionAt = Date.now(); showContextMenu() })
 ipcMain.on('pet:quit', () => app.quit())
 let dragLast = null
-ipcMain.on('pet:drag', (_event, point) => {
-  if (win === null || win.isDestroyed()) return
-  if (typeof point?.x !== 'number' || typeof point?.y !== 'number') return
-  if (dragLast === null) {
-    dragLast = { x: point.x, y: point.y }
-    return
-  }
-  const dx = Math.round(point.x - dragLast.x)
-  const dy = Math.round(point.y - dragLast.y)
-  dragLast = { x: point.x, y: point.y }
-  if (dx === 0 && dy === 0) return
-  const [wx, wy] = win.getPosition()
-  win.setPosition(wx + dx, wy + dy)
-})
+ipcMain.on('pet:drag', () => { lastInteractionAt = Date.now() })
 ipcMain.on('pet:drag-end', () => { dragLast = null })
 
 ipcMain.on('pet:interactive', (_event, inside) => {
@@ -372,6 +361,7 @@ ipcMain.on('pet:ready', (_event, payload) => {
   console.log('[pet-whale desktop] renderer ready', payload ?? '')
   // 渲染层就绪晚于第一次轮询：把当前状态补发一次，否则要等下一次状态变化才有动画
   if (lastState !== '') sendState(lastState)
+  sendCommand('scale', { scale: settings.scale })
 })
 
 app.on('before-quit', () => {
