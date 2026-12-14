@@ -25,6 +25,41 @@ const STATES: readonly WhaleState[] = ['idle', 'think', 'working', 'celebrate', 
 const POS_KEY = 'pet-whale:pos'
 /** 隐藏状态：'1' 表示隐藏到右下角小按钮 */
 const HIDDEN_KEY = 'pet-whale:hidden'
+const HIDDEN_COOKIE = 'pet-whale-hidden=1'
+
+/**
+ * 跨刷新读取隐藏状态。localStorage 为主；sessionStorage / cookie 兜底，
+ * 避免宿主 Web 容器或刷新链路让单一存储失效后状态被重置。
+ */
+function readHiddenFlag(): boolean {
+  try {
+    if (localStorage.getItem(HIDDEN_KEY) === '1') return true
+  } catch { /* 忽略存储异常 */ }
+  try {
+    if (sessionStorage.getItem(HIDDEN_KEY) === '1') return true
+  } catch { /* 忽略存储异常 */ }
+  try {
+    if (document.cookie.split(';').some(part => part.trim() === HIDDEN_COOKIE)) return true
+  } catch { /* 忽略 cookie 异常 */ }
+  return false
+}
+
+function writeHiddenFlag(hidden: boolean): void {
+  try {
+    if (hidden) localStorage.setItem(HIDDEN_KEY, '1')
+    else localStorage.removeItem(HIDDEN_KEY)
+  } catch { /* 忽略存储异常 */ }
+  try {
+    if (hidden) sessionStorage.setItem(HIDDEN_KEY, '1')
+    else sessionStorage.removeItem(HIDDEN_KEY)
+  } catch { /* 忽略存储异常 */ }
+  try {
+    document.cookie = hidden
+      ? `${HIDDEN_COOKIE}; path=/; max-age=31536000; samesite=lax`
+      : 'pet-whale-hidden=; path=/; max-age=0; samesite=lax'
+  } catch { /* 忽略 cookie 异常 */ }
+}
+
 const PRETEND_KEY = 'pet-whale:pretend'
 const SWIM_KEY = 'pet-whale:swim'
 const THINK_TICKER_KEY = 'pet-whale:think-ticker'
@@ -113,6 +148,7 @@ function escapeHtml(text: string): string {
 
 export function apply(ctx: Context): () => void {
   if (typeof document === 'undefined') return () => {}
+  const hiddenOnBoot = readHiddenFlag()
 
   // 挂在 document 上，bundle 重新求值后仍能找到上一代 disposer。
   const owner = document as Document & { __petWhaleDispose?: () => void }
@@ -182,6 +218,7 @@ const publishPresence = (state: string, sessions: number): void => {
   // ===== DOM =====
   const root = document.createElement('div')
   root.setAttribute('data-dsh-whale', '')
+  if (hiddenOnBoot) root.classList.add('hidden')
   root.dataset.pet = activePet.id
   root.innerHTML = `
     <span class="dsh-whale-shadow"></span>
@@ -1027,11 +1064,7 @@ const publishPresence = (state: string, sessions: number): void => {
   const showWhale = () => {
     removeMini()
     root.classList.remove(HIDDEN_CLASS)
-    try {
-      localStorage.removeItem(HIDDEN_KEY)
-    } catch {
-      // 忽略存储失败
-    }
+    writeHiddenFlag(false)
     place()
     triggerSquish()
     showDialog(strings.feedback.shown)
@@ -1049,11 +1082,7 @@ const publishPresence = (state: string, sessions: number): void => {
     root.classList.add(HIDDEN_CLASS)
     if (followRaf !== 0) window.cancelAnimationFrame(followRaf)
     followRaf = 0
-    try {
-      localStorage.setItem(HIDDEN_KEY, '1')
-    } catch {
-      // 忽略存储失败
-    }
+    writeHiddenFlag(true)
     createMini()
   }
 
@@ -2460,8 +2489,14 @@ const publishPresence = (state: string, sessions: number): void => {
   //  - ctx.uiConversation → binding(...).target('chat') 的 ChatSnapshot.legacy：
   //    partial / runningCalls / turnEnds —— 这三个字段 0.1.5 的会话快照里没有
   const driver = new WhaleDriver()
-  const sessions: ISessions | undefined = ctx.sessions
-  const uiConversation = ctx.uiConversation
+  let sessions: ISessions | undefined
+  let uiConversation: typeof ctx.uiConversation | undefined
+  try {
+    sessions = ctx.sessions
+    uiConversation = ctx.uiConversation
+  } catch (error) {
+    console.error('[pet-whale] session services unavailable', error)
+  }
   let unsubList: (() => void) | undefined
   let unsubSession: (() => void) | undefined
   let unsubChat: (() => void) | undefined
@@ -2472,8 +2507,13 @@ const publishPresence = (state: string, sessions: number): void => {
   let isFirstSessionSync = true
 
   // 0.1.7 的按会话状态；0.1.5 的 uiSession 没有 sessionStatus，这一整块自动不生效
-  const statusRaw = (ctx as unknown as { uiSession?: { sessionStatus?: SessionStatusSource } }).uiSession?.sessionStatus
-  const statusSource = typeof statusRaw?.getSnapshot === 'function' ? statusRaw : undefined
+  let statusSource: SessionStatusSource | undefined
+  try {
+    const statusRaw = (ctx as unknown as { uiSession?: { sessionStatus?: SessionStatusSource } }).uiSession?.sessionStatus
+    if (typeof statusRaw?.getSnapshot === 'function') statusSource = statusRaw
+  } catch (error) {
+    console.error('[pet-whale] session status unavailable', error)
+  }
 
   /** 把两处订阅合成状态机需要的"最小快照面"。 */
   const composeSnapshot = (): WhaleSnapshot | undefined => {
@@ -2739,6 +2779,7 @@ const publishPresence = (state: string, sessions: number): void => {
     scheduleWake()
   }
   const syncSession = () => {
+    if (sessions === undefined) return
     const id = currentSessionId(sessions.list.getSnapshot())
     const binding = id === undefined ? undefined : sessions.binding(id as Parameters<ISessions['binding']>[0])
     // 0.1.7 的会话列表会因为别的会话的元数据频繁发布；当前会话和它的绑定都没变就不重订
@@ -2775,7 +2816,8 @@ const publishPresence = (state: string, sessions: number): void => {
     // 对话视图的 chat 投影：legacy 就是旧快照的 partial / runningCalls / turnEnds。
     // 契约上 target() 的第一次订阅会激活该 view。
     try {
-      const target = uiConversation.binding(binding).target('chat')
+      const target = uiConversation?.binding(binding).target('chat')
+      if (target === undefined) throw new Error('chat target unavailable')
       unsubChat = target.subscribe(() => {
         chat = target.getSnapshot()
         onSnapshot()
@@ -2790,11 +2832,15 @@ const publishPresence = (state: string, sessions: number): void => {
   }
 
   let unsubStatus: (() => void) | undefined
-  if (sessions !== undefined) {
-    unsubList = sessions.list.subscribe(syncSession)
-    syncSession()
-    unsubStatus = statusSource?.subscribe(onStatus)
-    onStatus()
+  try {
+    if (sessions !== undefined) {
+      unsubList = sessions.list.subscribe(syncSession)
+      syncSession()
+      unsubStatus = statusSource?.subscribe(onStatus)
+      onStatus()
+    }
+  } catch (error) {
+    console.error('[pet-whale] session sync unavailable', error)
   }
 
   pollDesktop()
@@ -2802,13 +2848,9 @@ const publishPresence = (state: string, sessions: number): void => {
   markActive()
 
   // ===== 恢复隐藏状态（跨刷新记忆） =====
-  try {
-    if (localStorage.getItem(HIDDEN_KEY) === '1') {
-      root.classList.add('hidden')
-      createMini()
-    }
-  } catch {
-    // 忽略存储失败
+  if (hiddenOnBoot) {
+    root.classList.add(HIDDEN_CLASS)
+    createMini()
   }
 
   // ===== 启动定时隐藏检查 =====
