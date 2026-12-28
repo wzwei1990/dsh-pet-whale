@@ -4,7 +4,9 @@
 // 与 ctx.uiSession.sessionStatus（0.1.7：每个会话的 running / 待确认，用于跟随所有会话）。
 import type { Context } from '@deepseek-ai/cordis'
 import type { ISessions, SessionFace } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { BASE_CSS } from './styles'
 import { VOLUME_LEVELS, WhaleSounds } from './sounds'
 import { WhaleDriver, type WhaleSnapshot, type WhaleState } from './state'
@@ -12,7 +14,7 @@ import { PALETTES, applyPalette, loadPaletteId, paletteOf, savePaletteId } from 
 import { PETS, loadPetId, petOf, savePetId, type PetModule } from './pets'
 import { detectBrowserLocale, getStrings, paletteName, petName, type PetLocale, type PetStrings } from './i18n'
 import { WhaleSwimmer } from './swim'
-import { currentSessionId, partialTextOf, partialHasToolCall, type SessionRow } from './host-snapshot'
+import { chatSliceOf, currentSessionId, partialTextOf, partialHasToolCall, sessionStatusSourceOf, type ChatCompatSlice, type SessionRow, type SessionStatusSource } from './host-snapshot'
 import { aggregateVisual, badgeSummary, type BackgroundSession } from './multi'
 
 // 官方 client 通道的服务闸：等 sessions / locale / uiConversation / uiSession 服务就绪后再 apply。
@@ -128,16 +130,6 @@ const OVERTIME_AT = 4
 /** DSH locale 服务的最小接口（不引入额外依赖）。 */
 interface LocaleLike {
   getLocale(): { active: string }
-  subscribe(fn: () => void): () => void
-}
-
-/** dsh-client-ui-session 的 SessionStatus 最小面（0.1.7）。 */
-interface SessionStatusLike {
-  readonly running: boolean | undefined
-  readonly pendingInteraction: unknown
-}
-interface SessionStatusSource {
-  getSnapshot(): ReadonlyMap<string, SessionStatusLike>
   subscribe(fn: () => void): () => void
 }
 
@@ -2501,16 +2493,15 @@ const publishPresence = (state: string, sessions: number): void => {
   let unsubSession: (() => void) | undefined
   let unsubChat: (() => void) | undefined
   let face: SessionFace | undefined
-  let chat: ChatSnapshot | undefined
+  let chat: ChatCompatSlice | undefined
   let boundSession: unknown
   let prevSessionId: string | undefined = undefined
   let isFirstSessionSync = true
 
-  // 0.1.7 的按会话状态；0.1.5 的 uiSession 没有 sessionStatus，这一整块自动不生效
+  // 按会话状态：0.3 用 uiSession.sessionStatus；0.4 用 pendingInteractions + sessions.list.running 合成。
   let statusSource: SessionStatusSource | undefined
   try {
-    const statusRaw = (ctx as unknown as { uiSession?: { sessionStatus?: SessionStatusSource } }).uiSession?.sessionStatus
-    if (typeof statusRaw?.getSnapshot === 'function') statusSource = statusRaw
+    statusSource = sessionStatusSourceOf(sessions, (ctx as unknown as { uiSession?: unknown }).uiSession)
   } catch (error) {
     console.error('[pet-whale] session status unavailable', error)
   }
@@ -2519,7 +2510,7 @@ const publishPresence = (state: string, sessions: number): void => {
   const composeSnapshot = (): WhaleSnapshot | undefined => {
     if (face === undefined) return undefined
     const session = face.getSnapshot()
-    const legacy = chat?.legacy
+    const legacy = chat
     const partial = legacy?.partial ?? null
     const status = prevSessionId === undefined ? undefined : statusSource?.getSnapshot().get(prevSessionId)
     return {
@@ -2819,10 +2810,10 @@ const publishPresence = (state: string, sessions: number): void => {
       const target = uiConversation?.binding(binding).target('chat')
       if (target === undefined) throw new Error('chat target unavailable')
       unsubChat = target.subscribe(() => {
-        chat = target.getSnapshot()
+        chat = chatSliceOf(target.getSnapshot())
         onSnapshot()
       })
-      chat = target.getSnapshot()
+      chat = chatSliceOf(target.getSnapshot())
     } catch {
       // 拿不到 chat 投影就退化成"没有工具/文本信号"：鲸鱼仍能 think / idle / celebrate，
       // 只是工具调用期间不切 working。绝不能让它把 apply 打断，那会整只鲸鱼消失。

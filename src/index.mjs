@@ -518,6 +518,7 @@ export function apply(ctx) {
     return out
   }
   webServer.register({
+    kind: 'prefix',
     path: '/pet-whale/api/desktop',
     handler: (req, res) => {
       const method = req.method ?? 'GET'
@@ -558,6 +559,7 @@ export function apply(ctx) {
   // 会话状态广播：网页端把聚合后的状态 POST 上来，桌面端轮询读取（无需鉴权，仅本机路由）
   let presence = { state: 'idle', sessions: 0, at: 0 }
   webServer.register({
+    kind: 'prefix',
     path: '/pet-whale/api/presence',
     handler: (req, res) => {
       if ((req.method ?? 'GET') === 'POST') {
@@ -590,6 +592,7 @@ export function apply(ctx) {
   })
 
   webServer.register({
+    kind: 'prefix',
     path: '/pet-whale/api/packs',
     handler: (req, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
@@ -624,6 +627,7 @@ export function apply(ctx) {
     },
   })
   webServer.register({
+    kind: 'prefix',
     path: '/pet-whale/api/balance',
     handler: (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -631,6 +635,7 @@ export function apply(ctx) {
     },
   })
   webServer.register({
+    kind: 'prefix',
     path: '/pet-whale/api/reactions',
     handler: (req, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
@@ -641,9 +646,9 @@ export function apply(ctx) {
       res.end(body)
     },
   })
-  webServer.register({ path: '/pet-whale/live2d', handler: staticHandler('/pet-whale/live2d', ASSET_ROOTS) })
-  webServer.register({ path: '/pet-whale/sprite', handler: staticHandler('/pet-whale/sprite', SPRITE_ROOTS) })
-  webServer.register({ path: '/pet-whale/moc3', handler: staticHandler('/pet-whale/moc3', MOC3_ROOTS) })
+  webServer.register({ kind: 'prefix', path: '/pet-whale/live2d', handler: staticHandler('/pet-whale/live2d', ASSET_ROOTS) })
+  webServer.register({ kind: 'prefix', path: '/pet-whale/sprite', handler: staticHandler('/pet-whale/sprite', SPRITE_ROOTS) })
+  webServer.register({ kind: 'prefix', path: '/pet-whale/moc3', handler: staticHandler('/pet-whale/moc3', MOC3_ROOTS) })
 
   log(ctx, 'info', '已挂载 /pet-whale/live2d/*、/pet-whale/sprite/*、/pet-whale/moc3/*（模型/精灵帧/Cubism 运行时）')
 }
