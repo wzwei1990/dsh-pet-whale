@@ -1,0 +1,6 @@
+# pnpm 11 默认启用 minimumReleaseAge（24h）供应链策略，刚发布的 DSH 预发布包会在 CI
+# 的 `pnpm install --frozen-lockfile` 阶段被拦下（ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION）。
+# 本仓库跟随 DSH 预发布版本即时升级，因此对 DeepSeek 官方 dsh-* 包放行发布时长检查，
+# 其他依赖仍保持默认保护。
+minimumReleaseAgeExclude:
+  - '@deepseek-ai/dsh-*'
